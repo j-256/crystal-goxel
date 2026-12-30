@@ -5,15 +5,15 @@ set -euo pipefail
 usage() {
     cat <<'HELP'
 Usage: scripts/package-crystal-windows [-h|--help]
-Build a portable x64 Crystal Goxel folder from an MSYS2 MINGW64 shell
+Build a portable x64 Crystal Goxel folder from an MSYS2 UCRT64 shell
 
 Requires .NET SDK 10 on PATH, Git, Python 3.11+, SCons, MinGW GCC, GLFW, TRE and zlib
-MSYS2 packages: mingw-w64-x86_64-gcc mingw-w64-x86_64-glfw
-  mingw-w64-x86_64-libtre mingw-w64-x86_64-zlib scons
+MSYS2 packages: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-glfw
+  mingw-w64-ucrt-x86_64-libtre mingw-w64-ucrt-x86_64-zlib scons
 The build restores pinned .NET dependencies from the network
 The package runs offline without MSYS2 or a separate .NET installation
 Game resources are selected separately and are never bundled
-Environment: MSYSTEM=MINGW64 and MINGW_PREFIX are supplied by MSYS2
+Environment: MSYSTEM=UCRT64 and MINGW_PREFIX are supplied by MSYS2
 Output: dist/Crystal Goxel Windows (generated output is replaced)
 Exit: 0 success/help, 1 build failure, 2 usage/precondition, 3 missing dependency
 HELP
@@ -24,8 +24,8 @@ case "${1:-}" in
     --) shift ;;
 esac
 if [ "$#" -ne 0 ]; then usage >&2; exit 2; fi
-if [ "${MSYSTEM:-}" != MINGW64 ] || [ -z "${MINGW_PREFIX:-}" ]; then
-    printf '%s\n' 'Run this command in the MSYS2 MINGW64 shell' >&2
+if [ "${MSYSTEM:-}" != UCRT64 ] || [ -z "${MINGW_PREFIX:-}" ]; then
+    printf '%s\n' 'Run this command in the MSYS2 UCRT64 shell' >&2
     exit 2
 fi
 for dependency in git scons gcc g++ windres objdump dotnet cygpath python3; do

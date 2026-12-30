@@ -6,9 +6,17 @@ Releases can be built locally and uploaded to GitHub Releases without running Ac
 
 Keep repository-level GitHub Actions disabled while the repository is private. Every job also requires `github.event.repository.private == false` before running, including manual dispatch and tagged release jobs. The release contract checks assert that guard and restrict jobs to the chosen standard runners. No private-repository CI run is needed to prepare local release assets.
 
-The workflow uses standard `windows-2022`, `macos-15` and `ubuntu-24.04` runners. Standard GitHub-hosted runner execution is free for public repositories; larger runners are billed even for public repositories. Private repositories consume their included minutes and can incur charges above the allowance. [GitHub runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), [billing documentation](https://docs.github.com/en/billing/concepts/product-billing/github-actions). Workflow artifacts have short retention; published downloads live in GitHub Releases rather than permanent Actions artifacts. Cache limits are not raised and paid runners are not configured.
+The workflow uses standard `windows-2022`, `macos-15`, and `ubuntu-24.04` runners. Standard GitHub-hosted runner execution is free for public repositories; larger runners are billed even for public repositories. Private repositories consume their included minutes and can incur charges above the allowance. [GitHub runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), [billing documentation](https://docs.github.com/en/billing/concepts/product-billing/github-actions). Workflow artifacts have short retention; published downloads live in GitHub Releases rather than permanent Actions artifacts. Cache limits are not raised and paid runners are not configured.
 
 GitHub evaluates a job's `if` condition before applying its matrix, so the guard belongs on each job rather than on a build step. See [workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idif). Keep the repository-level switch off until visibility has been confirmed public; the guard is additional protection against accidental execution.
+
+## When the Mac build runs
+
+On public pull requests and main pushes, the Linux release contract checks the Git diff before requesting a `macos-15` runner. Pull requests use the merge base and the PR head. Pushes use the complete before-to-after range. Renames count on both sides. If Git cannot compare the revisions, the Linux check fails.
+
+The selector in `.github/macos_ci.py` checks Mac packaging, Objective-C and Swift sources, Mac tests, the Xcode project, and Mac build steps. In shared files it compares Apple-specific C and C++ sections, Darwin build settings, Mac release metadata, and .NET Mac runtime targets. Windows-only changes, documentation, and ordinary shared edits skip the Mac build. Extend the selector and its release tests when adding a new kind of platform-specific code.
+
+Select **Build and test the Apple Silicon package** when dispatching the workflow to check a shared change on macOS. Release tags always require both packages from the tagged source.
 
 ## Build an exact revision
 
@@ -59,7 +67,7 @@ Creating the hosted repository, pushing, changing visibility, publishing a relea
 
 ## Tagged releases
 
-Public main pushes, pull requests and manual dispatch build and check the supported packages. Pushing a `crystal-v*` tag also validates it against `CRYSTAL_VERSION` and assembles a draft release after both platform builds and release contract checks pass. The draft contains both platform ZIPs, matching source, checksums and notes. It does not automatically publish a release. Release creation has write permission only in the tag job; pull request builds retain read-only repository access.
+Pushing a `crystal-v*` tag validates it against `CRYSTAL_VERSION` and assembles a draft release after both platform builds and release contract checks pass. The draft contains both platform ZIPs, matching source, checksums and notes. It does not automatically publish a release. Release creation has write permission only in the tag job; pull request builds retain read-only repository access.
 
 For a stable `X.Y.Z` release, publish the verified draft without the prerelease flag and select it as the latest release. Keep the documented Windows graphical testing and platform signing limitations visible in its release notes. A stable version does not certify an untested platform. Preview versions retain their prerelease classification and are not selected as latest.
 

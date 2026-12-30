@@ -5,6 +5,11 @@ on:
     tags: ['crystal-v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      build_macos:
+        description: Build and test the Apple Silicon package
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,10 +33,10 @@ jobs:
           persist-credentials: false
       - uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           path-type: inherit
           update: true
-          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-glfw mingw-w64-x86_64-libtre mingw-w64-x86_64-zlib scons make
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-glfw mingw-w64-ucrt-x86_64-libtre mingw-w64-ucrt-x86_64-zlib scons make
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
@@ -96,7 +101,8 @@ jobs:
           retention-days: 3
 
   macos_arm64:
-    if: ${{ github.event.repository.private == false }}
+    needs: release_contract
+    if: ${{ github.event.repository.private == false && needs.release_contract.outputs.macos != 'false' }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -157,15 +163,27 @@ jobs:
     if: ${{ github.event.repository.private == false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      macos: ${{ steps.platforms.outputs.macos }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - run: python3 -m pip install PyYAML==6.0.3
+      - name: Select macOS build
+        id: platforms
+        run: python3 .github/macos_ci.py | tee -a "$GITHUB_OUTPUT"
+        shell: bash
       - run: python3 -m unittest discover -s tests -p 'release_test.py'
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check helper startup diagnostics on Linux
+        run: python3 -m unittest discover -s tests -p 'native_startup_test.py'
 
   draft_release:
     if: ${{ github.event.repository.private == false && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/crystal-v') }}
