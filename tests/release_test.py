@@ -233,6 +233,98 @@ class ReleaseCLI(unittest.TestCase):
         self.assertEqual(result.stderr, "")
 
 
+class MacSelection(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("macos_ci", PROJECT / ".github/macos_ci.py")
+        self.ci = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.ci)
+
+    def test_platform_paths(self):
+        for path in ("scripts/package-crystal-macos", "scripts/check-macos-package.py",
+                     "tests/macos_dialog_test.m", "ext_src/nfd/nfd_cocoa.m", "osx/goxel/Info.plist"):
+            with self.subTest(path=path):
+                self.assertTrue(self.ci.dedicated(path))
+        for path in ("scripts/package-crystal-windows", "tests/release_test.py", "src/crystal.cpp",
+                     "bridge/Program.cs", "doc/RELEASING.md", "README.md"):
+            with self.subTest(path=path):
+                self.assertFalse(self.ci.dedicated(path))
+
+    def test_mac_sections_in_shared_files(self):
+        for path, original, changed in (
+            ("src/crystal.cpp", "Choose Mac app", "Pick Mac app"),
+            ("src/utils/gl.h", "OpenGL/gl.h", "OpenGL/gl3.h"),
+            ("SConstruct", "nfd_cocoa.m", "new_cocoa.m"),
+            ("scripts/crystal-release.py", "Contents/Info.plist", "Contents/Updated.plist"),
+            ("bridge/CrystalBridge.csproj", "osx-arm64", "osx-new"),
+            ("bridge/packages.lock.json", "osx-arm64", "osx-new"),
+            (".github/workflows/ci.yml", "scripts/package-crystal-macos", "scripts/new-macos"),
+        ):
+            with self.subTest(path=path):
+                source = (PROJECT / path).read_text()
+                self.assertNotEqual(self.ci.mac_parts(path, source),
+                                    self.ci.mac_parts(path, source.replace(original, changed)))
+
+    def test_unrelated_changes_inside_shared_files(self):
+        for path, original, changed in (
+            ("src/crystal.cpp", "#ifdef __APPLE__", "shared();\n#ifdef __APPLE__"),
+            ("src/utils/gl.h", "GLES2/gl2.h", "GLES2/other.h"),
+            ("SConstruct", "nfd_win.cpp", "changed_win.cpp"),
+            ("scripts/crystal-release.py", "CrystalGoxel.exe", "Other.exe"),
+            ("bridge/CrystalBridge.csproj", "win-x64", "win-arm64"),
+            (".github/workflows/ci.yml", "UCRT64", "MINGW64"),
+        ):
+            with self.subTest(path=path):
+                source = (PROJECT / path).read_text()
+                self.assertIn(original, source)
+                self.assertEqual(self.ci.mac_parts(path, source),
+                                 self.ci.mac_parts(path, source.replace(original, changed)))
+
+    def test_real_git_ranges_and_renames(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+
+            def git(*args):
+                return subprocess.check_output(["git", "-C", folder, *args], stderr=subprocess.PIPE)
+
+            def record(name, source):
+                (root / name).write_text(source)
+                git("add", "--", name)
+                git("-c", "user.name=CI Fixture", "-c", "user.email=ci@example.invalid",
+                    "commit", "-qm", "Fixture", "--", name)
+                return git("rev-parse", "HEAD").decode().strip()
+
+            git("init", "-q")
+            shared = "#ifdef __APPLE__\nmac();\n#endif\n"
+            start = record("editor.cpp", shared)
+            base = record("dialogs.m", "native")
+            git("checkout", "-q", "-b", "topic", start)
+            head = record("editor.cpp", shared + "shared();\n")
+            with patch.object(self.ci, "git", git):
+                self.assertFalse(self.ci.changed(base, head, pull=True))
+                self.assertTrue(self.ci.changed(base, head))
+                modified = record("editor.cpp", shared.replace("mac();", "changed();"))
+                self.assertTrue(self.ci.changed(start, modified))
+                git("mv", "editor.cpp", "dialog.m")
+                git("-c", "user.name=CI Fixture", "-c", "user.email=ci@example.invalid",
+                    "commit", "-qm", "Rename", "--", "editor.cpp", "dialog.m")
+                self.assertTrue(self.ci.changed(modified, "HEAD"))
+                self.assertTrue(self.ci.changed("HEAD", modified))
+                with self.assertRaises(subprocess.CalledProcessError):
+                    self.ci.changed("f" * 40, "HEAD")
+
+    def test_change_ranges_and_explicit_builds(self):
+        with patch.object(self.ci, "changed", return_value=False) as changed:
+            self.assertTrue(self.ci.required("push", {"ref": "refs/tags/crystal-v1.0.0"}))
+            self.assertTrue(self.ci.required("workflow_dispatch", {"inputs": {"build_macos": "true"}}))
+            self.assertFalse(self.ci.required("workflow_dispatch", {"inputs": {"build_macos": "false"}}))
+            changed.assert_not_called()
+            self.assertFalse(self.ci.required("push", {"ref": "refs/heads/main", "before": "a", "after": "b"}))
+            changed.assert_called_once_with("a", "b")
+            self.assertFalse(self.ci.required("pull_request", {"pull_request": {
+                "base": {"sha": "c"}, "head": {"sha": "d"}}}))
+            changed.assert_called_with("c", "d", pull=True)
+
+
 class RunnerPolicy(unittest.TestCase):
     def test_windows_packages_match_the_ucrt64_toolchain(self):
         workflow = yaml.load((PROJECT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
@@ -242,6 +334,17 @@ class RunnerPolicy(unittest.TestCase):
         packages = set(setup["install"].split())
         for dependency in ("gcc", "glfw", "libtre", "zlib"):
             self.assertIn("mingw-w64-ucrt-x86_64-" + dependency, packages)
+
+    def test_mac_selection_runs_before_requesting_a_runner(self):
+        workflow = yaml.load((PROJECT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual(workflow["on"]["workflow_dispatch"]["inputs"]["build_macos"]["default"], "false")
+        contract = workflow["jobs"]["release_contract"]
+        self.assertEqual(contract["runs-on"], "ubuntu-24.04")
+        self.assertEqual(contract["outputs"]["macos"], "${{ steps.platforms.outputs.macos }}")
+        self.assertEqual(contract["steps"][0]["with"]["fetch-depth"], "0")
+        selector, = [step for step in contract["steps"] if step.get("id") == "platforms"]
+        self.assertIn("python3 .github/macos_ci.py", selector["run"])
+        self.assertIn("$GITHUB_OUTPUT", selector["run"])
 
     def test_every_job_requires_public_visibility_and_standard_runner(self):
         allowed = {"windows-2022", "macos-15", "ubuntu-24.04"}
@@ -261,6 +364,11 @@ class RunnerPolicy(unittest.TestCase):
                     if job.get("permissions", {}).get("contents") == "write":
                         self.assertEqual(condition, tag_guard)
                         self.assertEqual(set(job["needs"]), {"windows_x64", "macos_arm64", "release_contract"})
+                    elif name == "macos_arm64":
+                        self.assertEqual(job["runs-on"], "macos-15")
+                        self.assertEqual(job["needs"], "release_contract")
+                        self.assertEqual(condition, public_guard.replace(" }}",
+                                         " && needs.release_contract.outputs.macos != 'false' }}"))
                     else:
                         self.assertEqual(condition, public_guard)
 
