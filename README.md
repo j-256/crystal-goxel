@@ -14,11 +14,11 @@ The Windows package targets x64 Windows 11 with an OpenGL-capable graphics drive
 
 ### Build the Windows app
 
-Install [MSYS2](https://www.msys2.org/) and [.NET SDK 10](https://dotnet.microsoft.com/download/dotnet/10.0). In the **MSYS2 MINGW64** shell, install the compiler and editor dependencies:
+Install [MSYS2](https://www.msys2.org/) and [.NET SDK 10](https://dotnet.microsoft.com/download/dotnet/10.0). In the **MSYS2 UCRT64** shell, install the compiler and editor dependencies:
 
 ```sh
-pacman -S --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-glfw \
-  mingw-w64-x86_64-libtre mingw-w64-x86_64-zlib scons
+pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-glfw \
+  mingw-w64-ucrt-x86_64-libtre mingw-w64-ucrt-x86_64-zlib scons
 ```
 
 Make sure `dotnet --list-sdks` works in that shell; if needed, add `/c/Program Files/dotnet` to its `PATH`. From the repository root, run:

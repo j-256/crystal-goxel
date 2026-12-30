@@ -234,6 +234,15 @@ class ReleaseCLI(unittest.TestCase):
 
 
 class RunnerPolicy(unittest.TestCase):
+    def test_windows_packages_match_the_ucrt64_toolchain(self):
+        workflow = yaml.load((PROJECT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
+        steps = workflow["jobs"]["windows_x64"]["steps"]
+        setup, = [step["with"] for step in steps if step.get("uses", "").startswith("msys2/setup-msys2@")]
+        self.assertEqual(setup["msystem"], "UCRT64")
+        packages = set(setup["install"].split())
+        for dependency in ("gcc", "glfw", "libtre", "zlib"):
+            self.assertIn("mingw-w64-ucrt-x86_64-" + dependency, packages)
+
     def test_every_job_requires_public_visibility_and_standard_runner(self):
         allowed = {"windows-2022", "macos-15", "ubuntu-24.04"}
         paths = sorted((PROJECT / ".github/workflows").glob("*.y*ml"))
